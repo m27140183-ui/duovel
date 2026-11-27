@@ -210,7 +210,7 @@ img { display: block; max-width: 100%; }
 .st { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
 .st.pending { background: #fef3c7; color: #92400e; }
 .st.confirmed { background: #dcfce7; color: #166534; }
-.st.rejected, .st.cancelled { background: #f1f5f9; color: #64748b; }
+.st.rejected, .st.cancelled, .st.expired { background: #f1f5f9; color: #64748b; }
 .bcard .meta { color: var(--muted); font-size: 13px; }
 .bcard .btns { display: flex; gap: 8px; margin-top: 4px; }
 .seats { display: flex; align-items: center; gap: 8px; }

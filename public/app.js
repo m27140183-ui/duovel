@@ -82,6 +82,48 @@ function mapTiles(map) {
 }
 const DEFAULT_CENTER = [41.3111, 69.2797];
 
+// ---------------- Neon Realtime: jonli bronlar ----------------
+// Server muhrlangan so'rovni beradi (/api/live/bookings), brauzer unga obuna bo'ladi.
+// Har bir o'zgarishda ekran ma'lumotini qayta yuklaymiz. Muhr ~60 s amal qiladi — 10 s oldin yangilaymiz.
+let live = null;
+function stopLive() {
+  if (!live) return;
+  clearTimeout(live.timer);
+  try { live.sub.unsubscribe(); live.client.close(); } catch {}
+  live = null;
+}
+function setLiveBadge(status) {
+  const el = document.getElementById('live'); if (!el) return;
+  el.textContent = status === 'live' ? '🟢 Jonli' : status === 'error' ? '⚪ Oflayn' : '🟡 Ulanmoqda';
+  el.title = status;
+}
+async function startLive(kind, onChanged) {
+  stopLive();
+  if (!state.features?.realtime) return;
+  try {
+    const [{ createRealtimeClient }, first] = await Promise.all([import('/vendor/realtime.js'), api(`/live/bookings?kind=${kind}`)]);
+    const client = createRealtimeClient({ url: first.url, logLevel: 'warn' });
+    const sub = client.subscribe(first.sealed);
+    const me = { client, sub, timer: null };
+    live = me;
+    let sig = null;
+    sub.onChange((snap) => {
+      setLiveBadge(snap.status);
+      if (!snap.data) return;
+      const next = JSON.stringify(snap.data.map((r) => [r.id, r.status]).sort());
+      if (sig !== null && next !== sig) { haptic(); onChanged(); }
+      sig = next;
+    });
+    const schedule = (expiresAt) => { me.timer = setTimeout(renew, Math.max(0, expiresAt - Date.now() - 10000)); };
+    async function renew() {
+      if (live !== me) return;
+      try { const n = await api(`/live/bookings?kind=${kind}`); schedule(n.sealed.expiresAt); sub.renew(n.sealed).catch(() => setLiveBadge('error')); }
+      catch { me.timer = setTimeout(renew, 1000); }
+    }
+    schedule(first.sealed.expiresAt);
+  } catch (e) { console.warn('Realtime:', e); setLiveBadge('error'); }
+}
+
 // ---------------- components ----------------
 function placeCard(p) {
   const img = p.images?.[0];
@@ -349,14 +391,22 @@ function bookingCard(b, owner = false) {
     </div></div>`;
 }
 
+const liveBadge = () => (state.features?.realtime ? '<span class="badge" id="live">🟡 Ulanmoqda</span>' : '');
+
 async function screenBookings() {
-  const rows = await api('/bookings');
-  $view.innerHTML = `${topbar('🛒 Buyurtmalarim')}<div class="section"><div class="list">${rows.length ? rows.map((b) => bookingCard(b)).join('')
-    : emptyBox('🗓', "Hali bronlar yo'q.<br>Mehmonxona, restoran yoki game clubni bron qilib ko'ring!", '<a class="btn blue" style="margin:16px auto 0;width:max-content" href="#/">Joy tanlash</a>')}</div></div>`;
-  $view.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = async () => {
-    if (!(await confirmBox('Bronni bekor qilasizmi?'))) return;
-    try { await api(`/bookings/${b.dataset.cancel}/cancel`, { method: 'POST' }); toast('Bron bekor qilindi'); screenBookings(); } catch (e) { toast(e.message); }
-  });
+  $view.innerHTML = `${topbar('🛒 Buyurtmalarim', liveBadge())}<div class="section"><div class="list" id="blist"><div class="loading">Yuklanmoqda…</div></div></div>`;
+  const load = async () => {
+    const rows = await api('/bookings');
+    const list = $view.querySelector('#blist'); if (!list) return;
+    list.innerHTML = rows.length ? rows.map((b) => bookingCard(b)).join('')
+      : emptyBox('🗓', "Hali bronlar yo'q.<br>Mehmonxona, restoran yoki game clubni bron qilib ko'ring!", '<a class="btn blue" style="margin:16px auto 0;width:max-content" href="#/">Joy tanlash</a>');
+    list.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = async () => {
+      if (!(await confirmBox('Bronni bekor qilasizmi?'))) return;
+      try { await api(`/bookings/${b.dataset.cancel}/cancel`, { method: 'POST' }); toast('Bron bekor qilindi'); load(); } catch (e) { toast(e.message); }
+    });
+  };
+  await load();
+  startLive('mine', () => { toast('Bron holati yangilandi'); load(); });
 }
 
 async function screenProfile() {
@@ -466,12 +516,18 @@ async function screenBizPlaces() {
 }
 
 async function screenBizBookings() {
-  const rows = await api('/my/bookings');
-  $view.innerHTML = `${topbar('📥 Kelgan bronlar')}<div class="section"><div class="list">${rows.length ? rows.map((b) => bookingCard(b, true)).join('') : emptyBox('📭', "Hozircha bronlar yo'q.")}</div></div>`;
-  $view.querySelectorAll('[data-st]').forEach((b) => b.onclick = async () => {
-    try { await api(`/my/bookings/${b.dataset.id}/status`, { method: 'POST', body: { status: b.dataset.st } }); haptic('medium'); toast('Mijozga xabar yuborildi'); screenBizBookings(); }
-    catch (e) { toast(e.message); }
-  });
+  $view.innerHTML = `${topbar('📥 Kelgan bronlar', liveBadge())}<div class="section"><div class="list" id="blist"><div class="loading">Yuklanmoqda…</div></div></div>`;
+  const load = async () => {
+    const rows = await api('/my/bookings');
+    const list = $view.querySelector('#blist'); if (!list) return;
+    list.innerHTML = rows.length ? rows.map((b) => bookingCard(b, true)).join('') : emptyBox('📭', "Hozircha bronlar yo'q.");
+    list.querySelectorAll('[data-st]').forEach((b) => b.onclick = async () => {
+      try { await api(`/my/bookings/${b.dataset.id}/status`, { method: 'POST', body: { status: b.dataset.st } }); haptic('medium'); toast('Mijozga xabar yuborildi'); load(); }
+      catch (e) { toast(e.message); }
+    });
+  };
+  await load();
+  startLive('owner', () => { toast('Bronlar yangilandi'); load(); });
 }
 
 async function screenBizEdit(id) {
@@ -482,7 +538,9 @@ async function screenBizEdit(id) {
       <div class="field"><label>Kategoriya</label><select name="category">${state.categories.map((c) => `<option value="${c.id}" ${p.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select></div>
       <div class="field"><label>Joy nomi *</label><input name="name" value="${esc(p.name)}" required maxlength="120"></div>
       <div class="field"><label>Rasmlar va videolar (rasm)</label><div class="img-grid" id="ig"></div><input type="file" id="file" accept="image/*" multiple hidden></div>
-      <div class="field"><label>Joy tavsifi</label><textarea name="description" rows="3" maxlength="2000">${esc(p.description)}</textarea></div>
+      <div class="field"><label style="display:flex;justify-content:space-between;align-items:center">Joy tavsifi
+        ${state.features?.ai ? '<button type="button" class="btn ghost small" id="aidesc" style="height:28px">✨ AI bilan yozish</button>' : ''}</label>
+        <textarea name="description" rows="3" maxlength="2000">${esc(p.description)}</textarea></div>
       <div class="field"><label>Manzil</label><input name="address" value="${esc(p.address)}" maxlength="300"></div>
       <div class="field"><label>Joylashuv (xaritaga bosing)</label><div class="pickmap" id="pm"></div>
         <div class="row2" style="margin-top:6px"><input class="input" name="lat" placeholder="Kenglik" value="${p.lat ?? ''}" inputmode="decimal"><input class="input" name="lng" placeholder="Uzunlik" value="${p.lng ?? ''}" inputmode="decimal"></div>
@@ -513,6 +571,14 @@ async function screenBizEdit(id) {
     }
     file.value = '';
   };
+  $view.querySelector('#aidesc')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '✨ Yozilmoqda…';
+    try {
+      const r = await api('/my/ai-describe', { method: 'POST', body: { name: form.name.value, category: form.category.value, address: form.address.value, price: form.price.value, extra: form.extra.value } });
+      form.description.value = r.text; haptic('medium');
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; btn.textContent = '✨ AI bilan yozish'; }
+  });
   const hrs = $view.querySelector('#hrs'); const h24 = form.is_24h;
   const updH = () => hrs.classList.toggle('hidden', h24.checked); h24.onchange = updH; updH();
   if (window.L) {
@@ -544,6 +610,7 @@ async function route() {
   const params = new URLSearchParams(qs || '');
   window.scrollTo(0, 0);
   document.getElementById('sheet-root').innerHTML = '';
+  stopLive();
 
   if (!state.me.registered && path !== '/register') return go('#/register');
 
@@ -584,7 +651,7 @@ async function boot() {
   }
   try {
     const r = await api('/me');
-    state.me = r.user; state.botUsername = r.bot_username; state.categories = r.categories;
+    state.me = r.user; state.botUsername = r.bot_username; state.categories = r.categories; state.features = r.features || {};
   } catch (e) {
     $view.innerHTML = emptyBox('🔒', esc(e.message) + (inTelegram ? '' : '<br><br>Ilovani Telegram bot orqali oching.'));
     return;

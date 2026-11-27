@@ -5,6 +5,7 @@ import { PORT, PUBLIC_URL } from './config.js';
 import { initDb, db } from './db.js';
 import api from './api.js';
 import { createBot, startBot } from './bot.js';
+import { storageEnabled, getObject } from './storage.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const app = express();
@@ -14,12 +15,21 @@ app.set('trust proxy', true);
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.use('/api', api);
 
-// Yuklangan rasmlar bazadan beriladi
+// Yuklangan rasmlar: Neon Object Storage (`/uploads/places/<fayl>`) yoki bazadagi `uploads` jadvali (`/uploads/<id>`)
+const IMMUTABLE = 'public, max-age=2592000, immutable';
+app.get('/uploads/places/:file', async (req, res, next) => {
+  try {
+    if (!storageEnabled || !/^[\w.-]+$/.test(req.params.file)) return res.status(404).end();
+    const obj = await getObject(`places/${req.params.file}`);
+    if (!obj) return res.status(404).end();
+    res.set('Content-Type', obj.contentType).set('Cache-Control', IMMUTABLE).send(obj.body);
+  } catch (e) { next(e); }
+});
 app.get('/uploads/:id', async (req, res, next) => {
   try {
     const f = await db.get('SELECT mime, data FROM uploads WHERE id=?', [req.params.id]);
     if (!f) return res.status(404).end();
-    res.set('Content-Type', f.mime).set('Cache-Control', 'public, max-age=2592000, immutable').send(Buffer.from(f.data));
+    res.set('Content-Type', f.mime).set('Cache-Control', IMMUTABLE).send(Buffer.from(f.data));
   } catch (e) { next(e); }
 });
 

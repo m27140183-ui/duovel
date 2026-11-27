@@ -75,13 +75,27 @@ function schema(pg) {
 export let db;
 export let dbKind = '';
 
+// Lokal Postgres — TLS'siz; Neon va boshqalar — connection string'dagi sslmode (sertifikat tekshiriladi)
+const sslFor = (url) => (/localhost|127\.0\.0\.1/.test(url) || /sslmode=disable/.test(url) ? false : undefined);
+// pg hozir ham `require` ni `verify-full` deb tushunadi; aniq yozamiz (ogohlantirishsiz, xatti-harakat o'zgarmaydi)
+const pgUrl = (url) => url.replace(/sslmode=require\b/, 'sslmode=verify-full');
+const conv = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
+
+// Sxema (DDL) to'g'ridan-to'g'ri ulanish orqali bajariladi (Neon tavsiyasi: migratsiyalar uchun -pooler emas).
+async function migratePg(pg) {
+  const url = process.env.DATABASE_URL_UNPOOLED || DATABASE_URL;
+  const client = new pg.Client({ connectionString: pgUrl(url), ssl: sslFor(url) });
+  await client.connect();
+  try { for (const stmt of schema(true)) await client.query(stmt); } finally { await client.end(); }
+}
+
 async function connectPg() {
   const { default: pg } = await import('pg');
   pg.types.setTypeParser(20, (v) => Number(v)); // BIGINT -> number (Telegram ID lar xavfsiz diapazonda)
-  const ssl = /localhost|127\.0\.0\.1/.test(DATABASE_URL) || /sslmode=disable/.test(DATABASE_URL) ? false : { rejectUnauthorized: false };
-  const pool = new pg.Pool({ connectionString: DATABASE_URL, ssl, max: 5, idleTimeoutMillis: 30000 });
+  await migratePg(pg);
+  // Ilova so'rovlari: pooled DATABASE_URL (PgBouncer), uzoq yashovchi server uchun node-postgres Pool
+  const pool = new pg.Pool({ connectionString: pgUrl(DATABASE_URL), ssl: sslFor(DATABASE_URL), max: 5, idleTimeoutMillis: 30000 });
   pool.on('error', (e) => console.error('PG pool xatosi:', e.message));
-  const conv = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
   dbKind = 'postgres';
   return {
     all: async (sql, p = []) => (await pool.query(conv(sql), p)).rows,
@@ -105,7 +119,7 @@ async function connectSqlite() {
 
 export async function initDb() {
   db = DATABASE_URL ? await connectPg() : await connectSqlite();
-  for (const stmt of schema(dbKind === 'postgres')) await db.run(stmt);
+  if (dbKind === 'sqlite') for (const stmt of schema(false)) await db.run(stmt);
   await seed();
   console.log(`🗄  Baza: ${dbKind}`);
 }

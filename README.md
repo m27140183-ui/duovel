@@ -32,16 +32,37 @@ cp .env.example .env      # ALLOW_DEV_AUTH=1 — brauzerda Telegramsiz sinash uc
 npm run dev               # http://localhost:3000
 ```
 
-## Render + Neon'ga deploy (bepul)
+## Neon xizmatlari
 
-1. **Neon** (https://neon.tech) — bepul loyiha yarating, *Connection string* ni nusxalang
-   (`postgresql://...neon.tech/neondb?sslmode=require`).
-2. **Render** (https://render.com) — GitHub bilan kiring → **New → Blueprint** → `duovel` reposini tanlang.
+`neon.ts` Neon loyihasidagi xizmatlarni e'lon qiladi; `npx neon@latest deploy` ularni yaratadi va
+o'zgaruvchilarni `.env` ga yozadi.
+
+| Xizmat | Ilovada nima qiladi | Kod |
+|---|---|---|
+| **Postgres** | Barcha ma'lumotlar. Ilova — pooled `DATABASE_URL` (node-postgres Pool), sxema — `DATABASE_URL_UNPOOLED` | `server/db.js` |
+| **Object Storage** | Joy rasmlari `uploads` bucketida (`places/<id>.jpg`), server `/uploads/places/...` orqali beradi | `server/storage.js` |
+| **Realtime** | "Buyurtmalarim" va "Kelgan bronlar" jonli yangilanadi (muhrlangan SQL so'rovlar) | `server/realtime.js`, `public/app.js` |
+| **Functions** | `expire` — har 15 daqiqada (schedule trigger) muddati o'tgan tasdiqlanmagan bronlarni yopadi | `functions/expire.ts` |
+| **AI Gateway** | Biznes kabinetida "✨ AI bilan yozish" — joy tavsifi. Neon hisobida AI kreditlari kerak | `server/ai.js` |
+| **Auth** | Yoqilgan; kirish esa Telegram imzosi (initData) orqali — Mini App uchun tabiiy identifikatsiya | — |
+
+Realtime brauzer origin'ini ruxsat etish kerak (Render manzilingiz bilan):
+
+```bash
+npx neon@latest realtime enable --allowed-origin https://<sizning-app>.onrender.com --allowed-origin http://localhost:3000
+```
+
+## Render + Neon'ga deploy
+
+1. **Render** (https://render.com) — GitHub bilan kiring → **New → Blueprint** → `duovel` reposini tanlang.
    `render.yaml` hamma narsani o'zi sozlaydi. So'ralganda kiriting:
    - `BOT_TOKEN` — @BotFather dan olingan token
-   - `DATABASE_URL` — Neon connection string
    - `ADMIN_IDS` — (ixtiyoriy) adminlarning Telegram ID lari, vergul bilan
-3. Deploy tugagach bot `RENDER_EXTERNAL_URL` bo'yicha webhook va `DUOVEL` menyu tugmasini o'zi o'rnatadi.
+   - Neon o'zgaruvchilari — lokal `.env` dagi qiymatlar (`DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `AWS_*`,
+     `NEON_REALTIME_*`, `NEON_AI_GATEWAY_*`). Render'da **Environment → Add from .env** bilan bir yo'la qo'shish mumkin
+     (`ALLOW_DEV_AUTH` ni qo'shmang!).
+2. Deploy tugagach bot `RENDER_EXTERNAL_URL` bo'yicha webhook va `DUOVEL` menyu tugmasini o'zi o'rnatadi.
+3. Realtime uchun Render manzilini ruxsat etilgan origin sifatida qo'shing (yuqoridagi buyruq).
    Telegram'da botga `/start` yozing.
 
 > Bepul Render instansiyasi 15 daqiqa ishlatilmasa uxlaydi; birinchi ochilishda ~30–50 soniya kutiladi.

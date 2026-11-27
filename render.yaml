@@ -3,8 +3,8 @@ services:
     name: duovel
     runtime: node
     plan: free
-    region: frankfurt
-    buildCommand: npm ci
+    region: ohio # Neon loyihasi aws-us-east-2 da — ma'lumotlar bazasiga yaqin
+    buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /health
     autoDeploy: true
@@ -13,7 +13,26 @@ services:
         value: "24"
       - key: BOT_TOKEN
         sync: false
+      - key: ADMIN_IDS
+        sync: false
+      # Neon (`neon deploy` yozgan .env dan nusxalanadi)
       - key: DATABASE_URL
         sync: false
-      - key: ADMIN_IDS
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: NEON_REALTIME_URL
+        sync: false
+      - key: NEON_REALTIME_SECRET
+        sync: false
+      - key: NEON_AI_GATEWAY_BASE_URL
+        sync: false
+      - key: NEON_AI_GATEWAY_TOKEN
         sync: false

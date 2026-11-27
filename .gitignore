@@ -1,7 +1,10 @@
 node_modules/
 data/
 .env
+.env.local
 *.pdf
 *.log
 .DS_Store
 .claude/
+public/vendor/
+.neon

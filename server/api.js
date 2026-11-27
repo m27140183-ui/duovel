@@ -4,6 +4,9 @@ import { db } from './db.js';
 import { auth } from './auth.js';
 import { ADMIN_IDS } from './config.js';
 import { notify, getBotUsername } from './notify.js';
+import { storageEnabled, putObject } from './storage.js';
+import { realtimeEnabled, sealBookings } from './realtime.js';
+import { aiEnabled, describePlace, AiError } from './ai.js';
 
 export const CATEGORIES = [
   { id: 'taxi', name: 'Taksi', icon: '🚕' },
@@ -72,7 +75,17 @@ router.get('/me', (req, res) => res.json({
   user: { ...req.user, is_admin: isAdmin(req.user) },
   bot_username: getBotUsername(),
   categories: CATEGORIES,
+  features: { storage: storageEnabled, realtime: realtimeEnabled, ai: aiEnabled },
 }));
+
+// ---------- Neon Realtime: muhrlangan jonli so'rovlar ----------
+router.get('/live/bookings', async (req, res) => {
+  const kind = req.query.kind === 'owner' ? 'owner' : 'mine';
+  if (kind === 'owner' && req.user.type !== 'business' && !isAdmin(req.user)) return bad(res, "Ruxsat yo'q", 403);
+  const r = await sealBookings(kind, req.user.id);
+  if (!r) return bad(res, 'Realtime sozlanmagan', 503);
+  res.set('Cache-Control', 'no-store').json(r);
+});
 
 router.post('/register', async (req, res) => {
   const type = req.body.type === 'business' ? 'business' : 'personal';
@@ -180,7 +193,7 @@ router.get('/favorites', async (req, res) => {
 });
 
 // ---------- bron qilish ----------
-const STATUS_UZ = { pending: '⏳ Kutilmoqda', confirmed: '✅ Tasdiqlandi', rejected: '❌ Rad etildi', cancelled: '🚫 Bekor qilindi' };
+const STATUS_UZ = { pending: '⏳ Kutilmoqda', confirmed: '✅ Tasdiqlandi', rejected: '❌ Rad etildi', cancelled: '🚫 Bekor qilindi', expired: "⌛ Muddati o'tdi" };
 
 router.post('/places/:id/bookings', async (req, res) => {
   const p = await getPlace(Number(req.params.id));
@@ -228,6 +241,7 @@ export async function setBookingStatus(bookingId, status, actorId) {
   if (!b) return { error: 'Bron topilmadi' };
   if (Number(b.owner_id) !== Number(actorId) && !ADMIN_IDS.includes(Number(actorId))) return { error: "Ruxsat yo'q" };
   if (b.status === 'cancelled') return { error: 'Mijoz bronni bekor qilgan' };
+  if (b.status === 'expired') return { error: "Bron muddati o'tgan" };
   await db.run('UPDATE bookings SET status=? WHERE id=?', [status, b.id]);
   notify(b.user_id, `${STATUS_UZ[status]}: bron #${b.id}\n🏷 ${esc(b.place_name)}\n📅 ${b.date} ⏰ ${b.time}, ${b.people} kishi${b.place_phone ? `\n📞 ${esc(b.place_phone)}` : ''}`);
   return { ok: true };
@@ -314,13 +328,35 @@ router.post('/my/bookings/:id/status', requireBusiness, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- rasm yuklash (base64 data URL) — bazada saqlanadi ----------
+// ---------- AI tavsif (Neon AI Gateway) ----------
+router.post('/my/ai-describe', requireBusiness, async (req, res) => {
+  const name = str(req.body.name, 120);
+  if (name.length < 2) return bad(res, 'Avval joy nomini kiriting');
+  try {
+    const text = await describePlace({
+      name, category: CATEGORIES.find((c) => c.id === req.body.category)?.name || '',
+      address: str(req.body.address, 300), extra: str(req.body.extra, 500), price: str(req.body.price, 200),
+    });
+    res.json({ text });
+  } catch (e) {
+    if (e instanceof AiError) { console.warn('AI Gateway:', e.status, e.reason); return bad(res, e.message, e.status === 403 ? 402 : 502); }
+    throw e;
+  }
+});
+
+// ---------- rasm yuklash (base64 data URL) ----------
+// Neon Object Storage sozlangan bo'lsa — `uploads` bucketiga, aks holda bazadagi `uploads` jadvaliga.
 router.post('/upload', requireBusiness, async (req, res) => {
-  const m = String(req.body.data || '').match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+  const m = String(req.body.data || '').match(/^data:(image\/(jpeg|png|webp));base64,(.+)$/);
   if (!m) return bad(res, "Rasm formati noto'g'ri (jpeg/png/webp)");
-  const buf = Buffer.from(m[2], 'base64');
+  const buf = Buffer.from(m[3], 'base64');
   if (buf.length > 5 * 1024 * 1024) return bad(res, 'Rasm 5 MB dan katta');
   const id = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+  if (storageEnabled) {
+    const key = `places/${id}.${m[2] === 'jpeg' ? 'jpg' : m[2]}`;
+    await putObject(key, buf, m[1]);
+    return res.json({ url: `/uploads/${key}` });
+  }
   await db.run('INSERT INTO uploads (id, mime, data) VALUES (?,?,?)', [id, m[1], buf]);
   res.json({ url: `/uploads/${id}` });
 });
