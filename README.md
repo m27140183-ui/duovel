@@ -21,7 +21,8 @@ reyting va izohlar, bron qilish hamda biznes egalari uchun kabinet.
 
 - Node.js 22.13+ (o'rnatilgan `node:sqlite`), Express, [grammY](https://grammy.dev)
 - Frontend: build'siz vanilla JS SPA, Telegram WebApp SDK, Leaflet + OpenStreetMap
-- Ma'lumotlar: SQLite fayl (`DATA_DIR/duovel.db`) va yuklangan rasmlar (`DATA_DIR/uploads`)
+- Ma'lumotlar: `DATABASE_URL` berilsa — PostgreSQL (masalan, Neon), aks holda lokal SQLite fayl
+  (`DATA_DIR/duovel.db`). Yuklangan rasmlar ham bazada saqlanadi.
 
 ## Lokal ishga tushirish
 
@@ -31,7 +32,22 @@ cp .env.example .env      # ALLOW_DEV_AUTH=1 — brauzerda Telegramsiz sinash uc
 npm run dev               # http://localhost:3000
 ```
 
-## Railway'ga deploy
+## Render + Neon'ga deploy (bepul)
+
+1. **Neon** (https://neon.tech) — bepul loyiha yarating, *Connection string* ni nusxalang
+   (`postgresql://...neon.tech/neondb?sslmode=require`).
+2. **Render** (https://render.com) — GitHub bilan kiring → **New → Blueprint** → `duovel` reposini tanlang.
+   `render.yaml` hamma narsani o'zi sozlaydi. So'ralganda kiriting:
+   - `BOT_TOKEN` — @BotFather dan olingan token
+   - `DATABASE_URL` — Neon connection string
+   - `ADMIN_IDS` — (ixtiyoriy) adminlarning Telegram ID lari, vergul bilan
+3. Deploy tugagach bot `RENDER_EXTERNAL_URL` bo'yicha webhook va `DUOVEL` menyu tugmasini o'zi o'rnatadi.
+   Telegram'da botga `/start` yozing.
+
+> Bepul Render instansiyasi 15 daqiqa ishlatilmasa uxlaydi; birinchi ochilishda ~30–50 soniya kutiladi.
+> Ma'lumotlar Neon'da saqlangani uchun yo'qolmaydi.
+
+## Railway'ga deploy (muqobil)
 
 1. Railway'da yangi project → **Deploy from GitHub repo** → `duovel` reposini tanlang
    (yoki lokal papkadan: `railway up`). Start buyrug'i `npm start` avtomatik aniqlanadi.

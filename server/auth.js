@@ -23,20 +23,18 @@ export function verifyInitData(initData) {
   try { return JSON.parse(params.get('user') || 'null'); } catch { return null; }
 }
 
-const upsert = db.prepare(`
-  INSERT INTO users (id, first_name, last_name, username, language_code)
-  VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT(id) DO UPDATE SET first_name=excluded.first_name, last_name=excluded.last_name,
-    username=excluded.username, language_code=excluded.language_code`);
-const getUser = db.prepare('SELECT * FROM users WHERE id = ?');
-
-export function ensureUser(tg) {
-  upsert.run(tg.id, tg.first_name || '', tg.last_name || '', tg.username || '', tg.language_code || '');
-  return getUser.get(tg.id);
+export async function ensureUser(tg) {
+  await db.run(`
+    INSERT INTO users (id, first_name, last_name, username, language_code)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET first_name=excluded.first_name, last_name=excluded.last_name,
+      username=excluded.username, language_code=excluded.language_code`,
+  [tg.id, tg.first_name || '', tg.last_name || '', tg.username || '', tg.language_code || '']);
+  return db.get('SELECT * FROM users WHERE id = ?', [tg.id]);
 }
 
 /** Express middleware: req.user ni o'rnatadi */
-export function auth(req, res, next) {
+export async function auth(req, res, next) {
   const initData = req.get('X-Telegram-Init-Data') || '';
   let tg = verifyInitData(initData);
   if (!tg && ALLOW_DEV_AUTH) {
@@ -45,6 +43,6 @@ export function auth(req, res, next) {
     tg = { id: devId, first_name: 'Test', last_name: 'Foydalanuvchi', username: 'test_user' };
   }
   if (!tg) return res.status(401).json({ error: "Avtorizatsiya xatosi. Ilovani Telegram orqali oching." });
-  req.user = ensureUser(tg);
+  try { req.user = await ensureUser(tg); } catch (e) { return next(e); }
   next();
 }

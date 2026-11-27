@@ -1,8 +1,8 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PORT, DATA_DIR, PUBLIC_URL } from './config.js';
-import './db.js';
+import { PORT, PUBLIC_URL } from './config.js';
+import { initDb, db } from './db.js';
 import api from './api.js';
 import { createBot, startBot } from './bot.js';
 
@@ -13,17 +13,27 @@ app.set('trust proxy', true);
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.use('/api', api);
-app.use('/uploads', express.static(path.join(DATA_DIR, 'uploads'), { maxAge: '30d', immutable: true }));
+
+// Yuklangan rasmlar bazadan beriladi
+app.get('/uploads/:id', async (req, res, next) => {
+  try {
+    const f = await db.get('SELECT mime, data FROM uploads WHERE id=?', [req.params.id]);
+    if (!f) return res.status(404).end();
+    res.set('Content-Type', f.mime).set('Cache-Control', 'public, max-age=2592000, immutable').send(Buffer.from(f.data));
+  } catch (e) { next(e); }
+});
+
 app.use('/img', express.static(path.join(root, 'public', 'img'), { maxAge: '7d' }));
 // HTML/CSS/JS keshlanmaydi (ETag orqali tekshiriladi) — yangi deploy darhol ko'rinadi
 app.use(express.static(path.join(root, 'public'), { maxAge: 0, index: 'index.html' }));
 
-const bot = createBot();
-// Webhook marshruti listen'dan oldin ro'yxatdan o'tishi kerak emas — express dinamik qo'shadi,
-// lekin SPA fallback undan keyin turishi uchun startBot'ni kutamiz.
-startBot(bot, app)
-  .catch((e) => console.error('Botni ishga tushirishda xato:', e.message))
-  .finally(() => {
-    app.get('*', (_req, res) => res.sendFile(path.join(root, 'public', 'index.html')));
-    app.listen(PORT, () => console.log(`🚀 DUOVEL server: http://localhost:${PORT}  ${PUBLIC_URL ? `(${PUBLIC_URL})` : ''}`));
-  });
+async function main() {
+  await initDb();
+  const bot = createBot();
+  try { await startBot(bot, app); } catch (e) { console.error('Botni ishga tushirishda xato:', e.message); }
+  // SPA fallback (webhook marshrutidan keyin)
+  app.use((req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(root, 'public', 'index.html')) : next()));
+  app.listen(PORT, () => console.log(`🚀 DUOVEL server: http://localhost:${PORT}  ${PUBLIC_URL ? `(${PUBLIC_URL})` : ''}`));
+}
+
+main().catch((e) => { console.error('Ishga tushmadi:', e); process.exit(1); });

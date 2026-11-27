@@ -1,10 +1,8 @@
 import express from 'express';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { db, tx } from './db.js';
+import { db } from './db.js';
 import { auth } from './auth.js';
-import { DATA_DIR, ADMIN_IDS } from './config.js';
+import { ADMIN_IDS } from './config.js';
 import { notify, getBotUsername } from './notify.js';
 
 export const CATEGORIES = [
@@ -43,25 +41,31 @@ function distanceKm(a, b, c, d) {
   const x = Math.sin(((c - a) * r) / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(((d - b) * r) / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(x));
 }
-const isAdmin = (u) => ADMIN_IDS.includes(u.id);
+const isAdmin = (u) => ADMIN_IDS.includes(Number(u.id));
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
+// Ikkala bazada (SQLite / Postgres) bir xil ishlaydigan SQL
 const placeSelect = `
-  SELECT p.*, COALESCE(ROUND(AVG(r.rating), 1), 0) AS rating, COUNT(r.id) AS reviews_count
+  SELECT p.*, CAST(COALESCE(ROUND(AVG(r.rating), 1), 0) AS REAL) AS rating, CAST(COUNT(r.id) AS INTEGER) AS reviews_count
   FROM places p LEFT JOIN reviews r ON r.place_id = p.id`;
 
-function shape(p, userId) {
-  const out = { ...p, images: JSON.parse(p.images || '[]'), parking: !!p.parking, is_24h: !!p.is_24h, bookable: !!p.bookable, featured: !!p.featured };
+async function favSet(userId) {
+  if (userId === undefined) return null;
+  return new Set((await db.all('SELECT place_id FROM favorites WHERE user_id=?', [userId])).map((r) => Number(r.place_id)));
+}
+function shape(p, favs) {
+  const out = {
+    ...p, rating: Math.round(Number(p.rating) * 10) / 10, reviews_count: Number(p.reviews_count),
+    images: JSON.parse(p.images || '[]'), parking: !!p.parking, is_24h: !!p.is_24h, bookable: !!p.bookable, featured: !!p.featured,
+  };
   out.open_now = isOpen(p);
-  if (userId !== undefined) {
-    out.is_favorite = !!db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND place_id=?').get(userId, p.id);
-  }
+  if (favs) out.is_favorite = favs.has(Number(p.id));
   return out;
 }
-function getPlace(id) {
-  return db.prepare(`${placeSelect} WHERE p.id = ? GROUP BY p.id`).get(id);
-}
+const getPlace = (id) => db.get(`${placeSelect} WHERE p.id = ? GROUP BY p.id`, [id]);
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+const like = (q) => `%${str(q, 80).toLowerCase()}%`;
 
 // ---------- foydalanuvchi ----------
 router.get('/me', (req, res) => res.json({
@@ -70,7 +74,7 @@ router.get('/me', (req, res) => res.json({
   categories: CATEGORIES,
 }));
 
-router.post('/register', (req, res) => {
+router.post('/register', async (req, res) => {
   const type = req.body.type === 'business' ? 'business' : 'personal';
   const phone = str(req.body.phone, 32);
   const full_name = str(req.body.full_name, 120);
@@ -80,29 +84,30 @@ router.post('/register', (req, res) => {
   if (type === 'personal' && full_name.length < 3) return bad(res, 'F.I.SH ni kiriting');
   if (type === 'business' && !/^[0-9]{9,14}$/.test(business_id)) return bad(res, "Shaxsiy raqam (STIR/JSHSHIR) 9–14 ta raqamdan iborat bo'lishi kerak");
   if (type === 'business' && business_name.length < 2) return bad(res, 'Biznes nomini kiriting');
-  db.prepare(`UPDATE users SET type=?, phone=?, full_name=?, business_id=?, business_name=?, registered=1 WHERE id=?`)
-    .run(type, phone, full_name || [req.user.first_name, req.user.last_name].filter(Boolean).join(' '), business_id || null, business_name || null, req.user.id);
-  res.json({ user: db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id) });
+  await db.run('UPDATE users SET type=?, phone=?, full_name=?, business_id=?, business_name=?, registered=1 WHERE id=?',
+    [type, phone, full_name || [req.user.first_name, req.user.last_name].filter(Boolean).join(' '), business_id || null, business_name || null, req.user.id]);
+  res.json({ user: await db.get('SELECT * FROM users WHERE id=?', [req.user.id]) });
 });
 
 // ---------- kategoriyalar va joylar ----------
-router.get('/categories', (req, res) => {
-  const counts = Object.fromEntries(db.prepare('SELECT category, COUNT(*) c FROM places GROUP BY category').all().map((r) => [r.category, r.c]));
+router.get('/categories', async (req, res) => {
+  const rows = await db.all('SELECT category, CAST(COUNT(*) AS INTEGER) AS c FROM places GROUP BY category');
+  const counts = Object.fromEntries(rows.map((r) => [r.category, Number(r.c)]));
   res.json(CATEGORIES.map((c) => ({ ...c, count: counts[c.id] || 0 })));
 });
 
-router.get('/places', (req, res) => {
+router.get('/places', async (req, res) => {
   const { category, q, sort = 'rating', open, parking, free, lat, lng } = req.query;
   const where = [], args = [];
   if (category && CAT_IDS.has(category)) { where.push('p.category = ?'); args.push(category); }
-  if (q) { where.push('(p.name LIKE ? OR p.description LIKE ? OR p.address LIKE ?)'); const l = `%${str(q, 80)}%`; args.push(l, l, l); }
+  if (q) { where.push('(LOWER(p.name) LIKE ? OR LOWER(p.description) LIKE ? OR LOWER(p.address) LIKE ?)'); const l = like(q); args.push(l, l, l); }
   if (parking === '1') where.push('p.parking = 1');
   if (free === '1') where.push('(p.free_seats IS NULL OR p.free_seats > 0)');
-  let rows = db.prepare(`${placeSelect} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY p.id`).all(...args)
-    .map((p) => shape(p, req.user.id));
+  const favs = await favSet(req.user.id);
+  let rows = (await db.all(`${placeSelect} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY p.id`, args)).map((p) => shape(p, favs));
   if (open === '1') rows = rows.filter((p) => p.open_now);
   const la = Number(lat), ln = Number(lng);
-  if (Number.isFinite(la) && Number.isFinite(ln) && lat !== undefined) {
+  if (lat !== undefined && Number.isFinite(la) && Number.isFinite(ln)) {
     rows.forEach((p) => { if (p.lat != null) p.distance_km = Math.round(distanceKm(la, ln, p.lat, p.lng) * 10) / 10; });
   }
   const sorters = {
@@ -115,69 +120,70 @@ router.get('/places', (req, res) => {
   res.json(rows);
 });
 
-router.get('/featured', (req, res) => {
-  const rows = db.prepare(`${placeSelect} WHERE p.featured = 1 OR p.images != '[]' GROUP BY p.id ORDER BY p.featured DESC, rating DESC LIMIT 8`).all();
+router.get('/featured', async (req, res) => {
+  const rows = await db.all(`${placeSelect} WHERE p.featured = 1 OR p.images <> '[]' GROUP BY p.id ORDER BY p.featured DESC, rating DESC LIMIT 8`);
   res.json(rows.map((p) => shape(p)));
 });
 
-router.get('/recommended', (req, res) => {
-  const rows = db.prepare(`${placeSelect} GROUP BY p.id ORDER BY rating DESC, reviews_count DESC, p.featured DESC LIMIT 6`).all();
-  res.json(rows.map((p) => shape(p, req.user.id)));
+router.get('/recommended', async (req, res) => {
+  const rows = await db.all(`${placeSelect} GROUP BY p.id ORDER BY rating DESC, reviews_count DESC, p.featured DESC LIMIT 6`);
+  const favs = await favSet(req.user.id);
+  res.json(rows.map((p) => shape(p, favs)));
 });
 
-router.get('/places/:id', (req, res) => {
-  const p = getPlace(Number(req.params.id));
+router.get('/places/:id', async (req, res) => {
+  const p = await getPlace(Number(req.params.id));
   if (!p) return bad(res, 'Joy topilmadi', 404);
-  const reviews = db.prepare(`SELECT r.*, COALESCE(NULLIF(u.full_name,''), u.first_name, 'Foydalanuvchi') AS author
-    FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.place_id = ? ORDER BY r.id DESC LIMIT 100`).all(p.id);
-  const out = shape(p, req.user.id);
+  const reviews = await db.all(`SELECT r.*, COALESCE(NULLIF(u.full_name,''), u.first_name, 'Foydalanuvchi') AS author
+    FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.place_id = ? ORDER BY r.id DESC LIMIT 100`, [p.id]);
+  const out = shape(p, await favSet(req.user.id));
   out.reviews = reviews;
-  out.can_edit = p.owner_id === req.user.id || isAdmin(req.user);
+  out.can_edit = Number(p.owner_id) === Number(req.user.id) || isAdmin(req.user);
   res.json(out);
 });
 
-router.post('/places/:id/reviews', (req, res) => {
-  const p = getPlace(Number(req.params.id));
+router.post('/places/:id/reviews', async (req, res) => {
+  const p = await getPlace(Number(req.params.id));
   if (!p) return bad(res, 'Joy topilmadi', 404);
   const rating = Math.round(Number(req.body.rating));
   if (!(rating >= 1 && rating <= 5)) return bad(res, 'Bahoni tanlang (1–5)');
   const text = str(req.body.text, 1000);
-  db.prepare('INSERT INTO reviews (place_id, user_id, rating, text) VALUES (?,?,?,?)').run(p.id, req.user.id, rating, text);
-  if (p.owner_id && p.owner_id !== req.user.id) {
+  await db.run('INSERT INTO reviews (place_id, user_id, rating, text) VALUES (?,?,?,?)', [p.id, req.user.id, rating, text]);
+  if (p.owner_id && Number(p.owner_id) !== Number(req.user.id)) {
     notify(p.owner_id, `💬 <b>${esc(p.name)}</b> uchun yangi izoh: ${'⭐'.repeat(rating)}\n${esc(text)}`);
   }
   res.json({ ok: true });
 });
 
-router.delete('/reviews/:id', (req, res) => {
-  const r = db.prepare('SELECT * FROM reviews WHERE id=?').get(Number(req.params.id));
+router.delete('/reviews/:id', async (req, res) => {
+  const r = await db.get('SELECT * FROM reviews WHERE id=?', [Number(req.params.id)]);
   if (!r) return bad(res, 'Topilmadi', 404);
-  if (r.user_id !== req.user.id && !isAdmin(req.user)) return bad(res, "Ruxsat yo'q", 403);
-  db.prepare('DELETE FROM reviews WHERE id=?').run(r.id);
+  if (Number(r.user_id) !== Number(req.user.id) && !isAdmin(req.user)) return bad(res, "Ruxsat yo'q", 403);
+  await db.run('DELETE FROM reviews WHERE id=?', [r.id]);
   res.json({ ok: true });
 });
 
 // ---------- sevimlilar ----------
-router.post('/places/:id/favorite', (req, res) => {
+router.post('/places/:id/favorite', async (req, res) => {
   const id = Number(req.params.id);
-  if (!getPlace(id)) return bad(res, 'Joy topilmadi', 404);
-  const ex = db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND place_id=?').get(req.user.id, id);
-  if (ex) db.prepare('DELETE FROM favorites WHERE user_id=? AND place_id=?').run(req.user.id, id);
-  else db.prepare('INSERT INTO favorites (user_id, place_id) VALUES (?,?)').run(req.user.id, id);
+  if (!(await db.get('SELECT id FROM places WHERE id=?', [id]))) return bad(res, 'Joy topilmadi', 404);
+  const ex = await db.get('SELECT 1 AS x FROM favorites WHERE user_id=? AND place_id=?', [req.user.id, id]);
+  if (ex) await db.run('DELETE FROM favorites WHERE user_id=? AND place_id=?', [req.user.id, id]);
+  else await db.run('INSERT INTO favorites (user_id, place_id) VALUES (?,?)', [req.user.id, id]);
   res.json({ is_favorite: !ex });
 });
 
-router.get('/favorites', (req, res) => {
-  const rows = db.prepare(`${placeSelect} JOIN favorites f ON f.place_id = p.id AND f.user_id = ? GROUP BY p.id ORDER BY MAX(f.created_at) DESC`).all(req.user.id);
-  res.json(rows.map((p) => shape(p, req.user.id)));
+router.get('/favorites', async (req, res) => {
+  const rows = await db.all(`${placeSelect} JOIN favorites f ON f.place_id = p.id AND f.user_id = ? GROUP BY p.id ORDER BY MAX(f.created_at) DESC`, [req.user.id]);
+  const favs = await favSet(req.user.id);
+  res.json(rows.map((p) => shape(p, favs)));
 });
 
 // ---------- bron qilish ----------
 const STATUS_UZ = { pending: '⏳ Kutilmoqda', confirmed: '✅ Tasdiqlandi', rejected: '❌ Rad etildi', cancelled: '🚫 Bekor qilindi' };
-const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-router.post('/places/:id/bookings', (req, res) => {
-  const p = getPlace(Number(req.params.id));
+router.post('/places/:id/bookings', async (req, res) => {
+  const p = await getPlace(Number(req.params.id));
   if (!p) return bad(res, 'Joy topilmadi', 404);
   if (!p.bookable) return bad(res, "Bu joyni bron qilib bo'lmaydi");
   const date = str(req.body.date, 10), time = str(req.body.time, 5);
@@ -187,48 +193,44 @@ router.post('/places/:id/bookings', (req, res) => {
   const people = Math.min(Math.max(Math.round(Number(req.body.people) || 1), 1), 100);
   const phone = str(req.body.phone || req.user.phone, 32);
   const note = str(req.body.note, 500);
-  const r = db.prepare('INSERT INTO bookings (place_id,user_id,date,time,people,phone,note) VALUES (?,?,?,?,?,?,?)')
-    .run(p.id, req.user.id, date, time, people, phone, note);
-  const bookingId = Number(r.lastInsertRowid);
+  const { id: bookingId } = await db.get('INSERT INTO bookings (place_id,user_id,date,time,people,phone,note) VALUES (?,?,?,?,?,?,?) RETURNING id',
+    [p.id, req.user.id, date, time, people, phone, note]);
   const who = esc(req.user.full_name || req.user.first_name) + (req.user.username ? ` (@${esc(req.user.username)})` : '');
   const text = `🆕 <b>Yangi bron #${bookingId}</b>\n🏷 ${esc(p.name)}\n👤 ${who}\n📞 ${esc(phone || '—')}\n📅 ${date} ⏰ ${time}\n👥 ${people} kishi${note ? `\n📝 ${esc(note)}` : ''}`;
   const kb = { inline_keyboard: [[{ text: '✅ Tasdiqlash', callback_data: `bk:confirmed:${bookingId}` }, { text: '❌ Rad etish', callback_data: `bk:rejected:${bookingId}` }]] };
-  const targets = new Set([p.owner_id, ...ADMIN_IDS].filter(Boolean));
-  targets.forEach((t) => notify(t, text, kb));
+  new Set([p.owner_id, ...ADMIN_IDS].filter(Boolean).map(Number)).forEach((t) => notify(t, text, kb));
   notify(req.user.id, `📩 Broningiz qabul qilindi (#${bookingId}).\n🏷 ${esc(p.name)}\n📅 ${date} ⏰ ${time}, ${people} kishi\nHolati: ${STATUS_UZ.pending}`);
   res.json({ id: bookingId, status: 'pending' });
 });
 
-const bookingSelect = `SELECT b.*, p.name AS place_name, p.category, p.images, p.phone AS place_phone, p.address,
+const bookingSelect = `SELECT b.*, p.name AS place_name, p.category, p.images, p.phone AS place_phone, p.address, p.owner_id,
   COALESCE(NULLIF(u.full_name,''), u.first_name) AS user_name, u.username
   FROM bookings b JOIN places p ON p.id = b.place_id JOIN users u ON u.id = b.user_id`;
 const shapeB = (b) => ({ ...b, images: JSON.parse(b.images || '[]'), status_text: STATUS_UZ[b.status] });
 
-router.get('/bookings', (req, res) => {
-  res.json(db.prepare(`${bookingSelect} WHERE b.user_id = ? ORDER BY b.id DESC`).all(req.user.id).map(shapeB));
+router.get('/bookings', async (req, res) => {
+  res.json((await db.all(`${bookingSelect} WHERE b.user_id = ? ORDER BY b.id DESC`, [req.user.id])).map(shapeB));
 });
 
-router.post('/bookings/:id/cancel', (req, res) => {
-  const b = db.prepare(`${bookingSelect} WHERE b.id = ?`).get(Number(req.params.id));
-  if (!b || b.user_id !== req.user.id) return bad(res, 'Bron topilmadi', 404);
+router.post('/bookings/:id/cancel', async (req, res) => {
+  const b = await db.get(`${bookingSelect} WHERE b.id = ?`, [Number(req.params.id)]);
+  if (!b || Number(b.user_id) !== Number(req.user.id)) return bad(res, 'Bron topilmadi', 404);
   if (!['pending', 'confirmed'].includes(b.status)) return bad(res, "Bu bronni bekor qilib bo'lmaydi");
-  db.prepare("UPDATE bookings SET status='cancelled' WHERE id=?").run(b.id);
-  const owner = db.prepare('SELECT owner_id FROM places WHERE id=?').get(b.place_id)?.owner_id;
-  if (owner) notify(owner, `🚫 Bron #${b.id} (${esc(b.place_name)}, ${b.date} ${b.time}) mijoz tomonidan bekor qilindi.`);
+  await db.run("UPDATE bookings SET status='cancelled' WHERE id=?", [b.id]);
+  if (b.owner_id) notify(b.owner_id, `🚫 Bron #${b.id} (${esc(b.place_name)}, ${b.date} ${b.time}) mijoz tomonidan bekor qilindi.`);
   res.json({ ok: true });
 });
 
 /** Biznes egasi bron holatini o'zgartiradi (bot callback ham shu funksiyadan foydalanadi) */
-export function setBookingStatus(bookingId, status, actorId) {
+export async function setBookingStatus(bookingId, status, actorId) {
   if (!['confirmed', 'rejected'].includes(status)) return { error: "Noto'g'ri holat" };
-  const b = db.prepare(`${bookingSelect} WHERE b.id = ?`).get(bookingId);
+  const b = await db.get(`${bookingSelect} WHERE b.id = ?`, [bookingId]);
   if (!b) return { error: 'Bron topilmadi' };
-  const owner = db.prepare('SELECT owner_id FROM places WHERE id=?').get(b.place_id)?.owner_id;
-  if (owner !== actorId && !ADMIN_IDS.includes(actorId)) return { error: "Ruxsat yo'q" };
+  if (Number(b.owner_id) !== Number(actorId) && !ADMIN_IDS.includes(Number(actorId))) return { error: "Ruxsat yo'q" };
   if (b.status === 'cancelled') return { error: 'Mijoz bronni bekor qilgan' };
-  db.prepare('UPDATE bookings SET status=? WHERE id=?').run(status, b.id);
+  await db.run('UPDATE bookings SET status=? WHERE id=?', [status, b.id]);
   notify(b.user_id, `${STATUS_UZ[status]}: bron #${b.id}\n🏷 ${esc(b.place_name)}\n📅 ${b.date} ⏰ ${b.time}, ${b.people} kishi${b.place_phone ? `\n📞 ${esc(b.place_phone)}` : ''}`);
-  return { ok: true, booking: { ...b, status } };
+  return { ok: true };
 }
 
 // ---------- biznes kabineti ----------
@@ -257,70 +259,70 @@ function placeFromBody(b) {
   };
 }
 
-router.get('/my/places', requireBusiness, (req, res) => {
+router.get('/my/places', requireBusiness, async (req, res) => {
   const rows = isAdmin(req.user) && req.query.all === '1'
-    ? db.prepare(`${placeSelect} GROUP BY p.id ORDER BY p.id DESC`).all()
-    : db.prepare(`${placeSelect} WHERE p.owner_id = ? GROUP BY p.id ORDER BY p.id DESC`).all(req.user.id);
+    ? await db.all(`${placeSelect} GROUP BY p.id ORDER BY p.id DESC`)
+    : await db.all(`${placeSelect} WHERE p.owner_id = ? GROUP BY p.id ORDER BY p.id DESC`, [req.user.id]);
   res.json(rows.map((p) => shape(p)));
 });
 
-router.post('/my/places', requireBusiness, (req, res) => {
+router.post('/my/places', requireBusiness, async (req, res) => {
   let d; try { d = placeFromBody(req.body); } catch (e) { return bad(res, e.message); }
   const cols = Object.keys(d);
-  const r = db.prepare(`INSERT INTO places (owner_id, ${cols.join(',')}) VALUES (?, ${cols.map(() => '?').join(',')})`)
-    .run(req.user.id, ...Object.values(d));
-  res.json(shape(getPlace(Number(r.lastInsertRowid))));
+  const { id } = await db.get(`INSERT INTO places (owner_id, ${cols.join(',')}) VALUES (?, ${cols.map(() => '?').join(',')}) RETURNING id`,
+    [req.user.id, ...Object.values(d)]);
+  res.json(shape(await getPlace(id)));
 });
 
-function ownPlace(req, res) {
-  const p = db.prepare('SELECT * FROM places WHERE id=?').get(Number(req.params.id));
+async function ownPlace(req, res) {
+  const p = await db.get('SELECT * FROM places WHERE id=?', [Number(req.params.id)]);
   if (!p) { bad(res, 'Joy topilmadi', 404); return null; }
-  if (p.owner_id !== req.user.id && !isAdmin(req.user)) { bad(res, "Ruxsat yo'q", 403); return null; }
+  if (Number(p.owner_id) !== Number(req.user.id) && !isAdmin(req.user)) { bad(res, "Ruxsat yo'q", 403); return null; }
   return p;
 }
 
-router.put('/my/places/:id', requireBusiness, (req, res) => {
-  const p = ownPlace(req, res); if (!p) return;
+router.put('/my/places/:id', requireBusiness, async (req, res) => {
+  const p = await ownPlace(req, res); if (!p) return;
   let d; try { d = placeFromBody(req.body); } catch (e) { return bad(res, e.message); }
-  db.prepare(`UPDATE places SET ${Object.keys(d).map((k) => `${k}=?`).join(',')} WHERE id=?`).run(...Object.values(d), p.id);
-  res.json(shape(getPlace(p.id)));
+  await db.run(`UPDATE places SET ${Object.keys(d).map((k) => `${k}=?`).join(',')} WHERE id=?`, [...Object.values(d), p.id]);
+  res.json(shape(await getPlace(p.id)));
 });
 
-router.patch('/my/places/:id/seats', requireBusiness, (req, res) => {
-  const p = ownPlace(req, res); if (!p) return;
+router.patch('/my/places/:id/seats', requireBusiness, async (req, res) => {
+  const p = await ownPlace(req, res); if (!p) return;
   const v = req.body.free_seats === null ? null : Math.max(0, Math.round(Number(req.body.free_seats)) || 0);
-  db.prepare('UPDATE places SET free_seats=? WHERE id=?').run(v, p.id);
+  await db.run('UPDATE places SET free_seats=? WHERE id=?', [v, p.id]);
   res.json({ free_seats: v });
 });
 
-router.delete('/my/places/:id', requireBusiness, (req, res) => {
-  const p = ownPlace(req, res); if (!p) return;
-  tx(() => db.prepare('DELETE FROM places WHERE id=?').run(p.id));
+router.delete('/my/places/:id', requireBusiness, async (req, res) => {
+  const p = await ownPlace(req, res); if (!p) return;
+  await db.run('DELETE FROM places WHERE id=?', [p.id]);
   res.json({ ok: true });
 });
 
-router.get('/my/bookings', requireBusiness, (req, res) => {
+router.get('/my/bookings', requireBusiness, async (req, res) => {
   const rows = isAdmin(req.user)
-    ? db.prepare(`${bookingSelect} ORDER BY b.id DESC LIMIT 200`).all()
-    : db.prepare(`${bookingSelect} WHERE p.owner_id = ? ORDER BY b.id DESC LIMIT 200`).all(req.user.id);
+    ? await db.all(`${bookingSelect} ORDER BY b.id DESC LIMIT 200`)
+    : await db.all(`${bookingSelect} WHERE p.owner_id = ? ORDER BY b.id DESC LIMIT 200`, [req.user.id]);
   res.json(rows.map(shapeB));
 });
 
-router.post('/my/bookings/:id/status', requireBusiness, (req, res) => {
-  const r = setBookingStatus(Number(req.params.id), req.body.status, req.user.id);
+router.post('/my/bookings/:id/status', requireBusiness, async (req, res) => {
+  const r = await setBookingStatus(Number(req.params.id), req.body.status, req.user.id);
   if (r.error) return bad(res, r.error);
   res.json({ ok: true });
 });
 
-// ---------- rasm yuklash (base64 data URL) ----------
-router.post('/upload', requireBusiness, (req, res) => {
-  const m = String(req.body.data || '').match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);
-  if (!m) return bad(res, 'Rasm formati noto\'g\'ri (jpeg/png/webp)');
+// ---------- rasm yuklash (base64 data URL) — bazada saqlanadi ----------
+router.post('/upload', requireBusiness, async (req, res) => {
+  const m = String(req.body.data || '').match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+  if (!m) return bad(res, "Rasm formati noto'g'ri (jpeg/png/webp)");
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > 5 * 1024 * 1024) return bad(res, 'Rasm 5 MB dan katta');
-  const name = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
-  fs.writeFileSync(path.join(DATA_DIR, 'uploads', name), buf);
-  res.json({ url: `/uploads/${name}` });
+  const id = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+  await db.run('INSERT INTO uploads (id, mime, data) VALUES (?,?,?)', [id, m[1], buf]);
+  res.json({ url: `/uploads/${id}` });
 });
 
 router.use((err, req, res, _next) => {

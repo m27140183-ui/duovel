@@ -16,6 +16,9 @@ export const DATA_DIR = path.resolve(process.env.DATA_DIR || process.env.RAILWAY
 export const ALLOW_DEV_AUTH = process.env.ALLOW_DEV_AUTH === '1';
 export const ADMIN_IDS = (process.env.ADMIN_IDS || '').split(',').map((s) => Number(s.trim())).filter(Boolean);
 
-let publicUrl = process.env.PUBLIC_URL || '';
+export const DATABASE_URL = process.env.DATABASE_URL || '';
+
+// Ommaviy manzil: PUBLIC_URL > Render (RENDER_EXTERNAL_URL) > Railway (RAILWAY_PUBLIC_DOMAIN)
+let publicUrl = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '';
 if (!publicUrl && process.env.RAILWAY_PUBLIC_DOMAIN) publicUrl = `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
 export const PUBLIC_URL = publicUrl.replace(/\/$/, '');

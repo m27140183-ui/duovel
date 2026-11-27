@@ -18,7 +18,7 @@ export function createBot() {
   setBotApi(bot.api);
 
   bot.use(async (ctx, next) => {
-    if (ctx.from && !ctx.from.is_bot) ensureUser(ctx.from);
+    if (ctx.from && !ctx.from.is_bot) await ensureUser(ctx.from);
     await next();
   });
 
@@ -35,7 +35,7 @@ export function createBot() {
       `Pastdagi tugma orqali ilovani oching yoki shunchaki joy nomini yozing.`,
       { parse_mode: 'HTML', reply_markup: openKb('📍 DUOVEL ni ochish', hash) },
     );
-    const u = db.prepare('SELECT phone FROM users WHERE id=?').get(ctx.from.id);
+    const u = await db.get('SELECT phone FROM users WHERE id=?', [ctx.from.id]);
     if (!u?.phone) {
       await ctx.reply("Bron qilishda bog'lanish uchun telefon raqamingizni ulashing (ixtiyoriy):", {
         reply_markup: new Keyboard().requestContact('📱 Raqamni ulashish').resized().oneTime(),
@@ -58,7 +58,7 @@ export function createBot() {
   });
 
   bot.command('bronlarim', async (ctx) => {
-    const rows = db.prepare(`SELECT b.*, p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.user_id=? ORDER BY b.id DESC LIMIT 10`).all(ctx.from.id);
+    const rows = await db.all('SELECT b.*, p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.user_id=? ORDER BY b.id DESC LIMIT 10', [ctx.from.id]);
     if (!rows.length) return ctx.reply("Sizda hali bronlar yo'q.", { reply_markup: openKb() });
     const st = { pending: '⏳', confirmed: '✅', rejected: '❌', cancelled: '🚫' };
     await ctx.reply(rows.map((b) => `${st[b.status]} #${b.id} <b>${esc(b.name)}</b> — ${b.date} ${b.time}, ${b.people} kishi`).join('\n'),
@@ -69,14 +69,14 @@ export function createBot() {
     const c = ctx.message.contact;
     if (c.user_id !== ctx.from.id) return ctx.reply("Iltimos, o'zingizning raqamingizni ulashing.");
     const phone = c.phone_number.startsWith('+') ? c.phone_number : `+${c.phone_number}`;
-    db.prepare('UPDATE users SET phone=? WHERE id=?').run(phone, ctx.from.id);
+    await db.run('UPDATE users SET phone=? WHERE id=?', [phone, ctx.from.id]);
     await ctx.reply(`✅ Raqam saqlandi: ${phone}`, { reply_markup: { remove_keyboard: true } });
   });
 
   // Bron tasdiqlash / rad etish (biznes egasi uchun)
   bot.callbackQuery(/^bk:(confirmed|rejected):(\d+)$/, async (ctx) => {
     const [, status, id] = ctx.match;
-    const r = setBookingStatus(Number(id), status, ctx.from.id);
+    const r = await setBookingStatus(Number(id), status, ctx.from.id);
     if (r.error) return ctx.answerCallbackQuery({ text: r.error, show_alert: true });
     await ctx.answerCallbackQuery({ text: status === 'confirmed' ? 'Tasdiqlandi' : 'Rad etildi' });
     const mark = status === 'confirmed' ? '\n\n✅ <b>Tasdiqlandi</b>' : '\n\n❌ <b>Rad etildi</b>';
@@ -85,7 +85,7 @@ export function createBot() {
 
   bot.callbackQuery(/^cat:(\w+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
-    const rows = db.prepare('SELECT * FROM places WHERE category=? ORDER BY featured DESC, id LIMIT 10').all(ctx.match[1]);
+    const rows = await db.all('SELECT * FROM places WHERE category=? ORDER BY featured DESC, id LIMIT 10', [ctx.match[1]]);
     await ctx.reply(rows.length ? rows.map(placeLine).join('\n\n') : "Bu toifada hozircha joy yo'q.", { parse_mode: 'HTML' });
   });
 
@@ -93,8 +93,8 @@ export function createBot() {
   bot.on('message:text', async (ctx) => {
     const q = ctx.message.text.trim();
     if (q.startsWith('/')) return;
-    const l = `%${q.slice(0, 60)}%`;
-    const rows = db.prepare('SELECT * FROM places WHERE name LIKE ? OR description LIKE ? OR address LIKE ? LIMIT 5').all(l, l, l);
+    const l = `%${q.slice(0, 60).toLowerCase()}%`;
+    const rows = await db.all('SELECT * FROM places WHERE LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(address) LIKE ? LIMIT 5', [l, l, l]);
     if (!rows.length) return ctx.reply(`"${q}" bo'yicha hech narsa topilmadi. Ilovada toifalar bo'yicha qidirib ko'ring.`, { reply_markup: openKb() });
     const kb = new InlineKeyboard();
     if (canWebApp()) rows.forEach((p) => kb.webApp(`📍 ${p.name}`, appUrl(`/place/${p.id}`)).row());
@@ -125,13 +125,13 @@ export async function startBot(bot, app) {
   if (canWebApp()) {
     await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'DUOVEL', web_app: { url: appUrl() } } }).catch((e) => console.warn('Menu button:', e.message));
     const secret = BOT_TOKEN.split(':')[1].replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-    const path = `/tg/webhook`;
+    const path = '/tg/webhook';
     app.post(path, webhookCallback(bot, 'express', { secretToken: secret }));
-    await bot.api.setWebhook(`${PUBLIC_URL}${path}`, { secret_token: secret, drop_pending_updates: false, allowed_updates: ['message', 'callback_query'] });
+    await bot.api.setWebhook(`${PUBLIC_URL}${path}`, { secret_token: secret, allowed_updates: ['message', 'callback_query'] });
     console.log(`🔗 Webhook: ${PUBLIC_URL}${path}`);
   } else {
     await bot.api.deleteWebhook().catch(() => {});
     bot.start({ allowed_updates: ['message', 'callback_query'] });
-    console.log('🔄 Bot long polling rejimida (PUBLIC_URL https emas — Mini App tugmalari o\'chirilgan).');
+    console.log("🔄 Bot long polling rejimida (PUBLIC_URL https emas — Mini App tugmalari o'chirilgan).");
   }
 }
