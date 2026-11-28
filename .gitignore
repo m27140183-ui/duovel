@@ -8,3 +8,5 @@ data/
 .claude/
 public/vendor/
 .neon
+.venv/
+__pycache__/

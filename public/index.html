@@ -3,22 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#ffffff" />
+  <meta name="theme-color" content="#0a9456" />
   <title>DUOVEL — barcha manzillar bitta platformada</title>
   <link rel="icon" href="/img/logo.png" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div id="app">
     <main id="view"><div class="splash"><img src="/img/logo.png" alt="DUOVEL" /></div></main>
     <nav id="tabbar" class="tabbar hidden">
-      <a href="#/" data-tab="home"><span class="ti">🏠</span><span>Bosh sahifa</span></a>
-      <a href="#/favorites" data-tab="favorites"><span class="ti">🔖</span><span>Sevimli</span></a>
-      <a href="#/bookings" data-tab="bookings"><span class="ti">🛒</span><span>Buyurtma</span></a>
-      <a href="#/profile" data-tab="profile"><span class="ti">👤</span><span>Profil</span></a>
+      <a href="#/" data-tab="home"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Asosiy</span></a>
+      <a href="#/map" data-tab="map"><svg class="i" viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7z"/><path d="M9 4v13M15 7v13"/></svg><span>Xarita</span></a>
+      <a href="#/bookings" data-tab="bookings"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17M8.5 14.5l2 2 4-4"/></svg><span>Bronlar</span></a>
+      <a href="#/profile" data-tab="profile"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Profil</span></a>
     </nav>
   </div>
   <div id="sheet-root"></div>

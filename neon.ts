@@ -2,13 +2,9 @@ import { defineConfig } from "@neon/config/v1";
 
 // DUOVEL uchun Neon xizmatlari (production branch).
 export default defineConfig({
-  preview: {
-    // Bron holatlarini jonli kuzatish (server/realtime.js)
-    realtime: true,
-  },
   // Neon Auth yoqilgan, lekin ilovada kirish Telegram imzosi (initData) orqali — bu mavjud ishlaydigan identifikatsiya.
   auth: true,
-  // Joy tavsifini AI bilan yozish (server/ai.js)
+  // Joy tavsifini AI bilan yozish (app/ai.py)
   aiGateway: true,
   functions: {
     // Muddati o'tgan bronlarni yopadi

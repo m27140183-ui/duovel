@@ -1,19 +1,22 @@
 services:
   - type: web
     name: duovel
-    runtime: node
+    runtime: python
     plan: free
     region: ohio # Neon loyihasi aws-us-east-2 da — ma'lumotlar bazasiga yaqin
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*"
     healthCheckPath: /health
     autoDeploy: true
     envVars:
-      - key: NODE_VERSION
-        value: "24"
+      - key: PYTHON_VERSION
+        value: "3.13.5"
       - key: BOT_TOKEN
         sync: false
       - key: ADMIN_IDS
+        sync: false
+      # Ixtiyoriy: Google Maps (bo'sh bo'lsa OpenStreetMap xaritasi ishlaydi)
+      - key: GOOGLE_MAPS_API_KEY
         sync: false
       # Neon (`neon deploy` yozgan .env dan nusxalanadi)
       - key: DATABASE_URL
@@ -27,10 +30,6 @@ services:
       - key: AWS_ENDPOINT_URL_S3
         sync: false
       - key: AWS_REGION
-        sync: false
-      - key: NEON_REALTIME_URL
-        sync: false
-      - key: NEON_REALTIME_SECRET
         sync: false
       - key: NEON_AI_GATEWAY_BASE_URL
         sync: false

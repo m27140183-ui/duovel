@@ -1,27 +1,13 @@
 {
-  "name": "duovel",
-  "version": "1.0.0",
-  "description": "DUOVEL — barcha manzillar bitta platformada. Telegram bot + Mini App.",
-  "main": "server/index.js",
+  "name": "duovel-neon",
+  "version": "2.0.0",
+  "description": "Faqat Neon vositalari uchun (neon.ts va functions/expire.ts). Asosiy server Python'da: app/",
   "type": "module",
   "private": true,
-  "scripts": {
-    "build": "node scripts/build.mjs",
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js"
-  },
-  "engines": {
-    "node": ">=22.13.0"
-  },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1179.0",
     "@neon/config": "^1.14.8",
     "@neon/env": "^2.1.11",
     "@neon/functions": "^0.11.0",
-    "@neon/realtime": "^0.2.2",
-    "esbuild": "^0.28.2",
-    "express": "^5.3.0",
-    "grammy": "^1.35.0",
     "pg": "^8.23.1"
   }
 }
