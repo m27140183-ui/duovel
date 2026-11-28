@@ -64,10 +64,11 @@ const openLink = (url) => (inTelegram ? tg.openLink(url) : window.open(url, '_bl
 
 function sheet(html, onMount) {
   const root = document.getElementById('sheet-root');
-  root.innerHTML = `<div class="sheet-bg"><div class="sheet"><div class="grab"></div>${html}</div></div>`;
+  root.innerHTML = `<div class="sheet-bg"><div class="sheet"><div class="grab"></div><button class="sheet-close" id="shclose">${icon('x', 20)}</button>${html}</div></div>`;
   const bg = root.firstElementChild;
   const close = () => { root.innerHTML = ''; };
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+  bg.querySelector('#shclose').onclick = close;
   onMount?.(bg.firstElementChild, close);
   return close;
 }
