@@ -448,6 +448,7 @@ async function screenMap(params) {
   $view.querySelectorAll('[data-c]').forEach((b) => { b.onclick = () => { cat = b.dataset.c; setChip(cat); haptic(); closeCard(); draw(); }; });
 
   $view.querySelector('#mebtn').onclick = async () => {
+    state.loc = null; // har doim yangi GPS so'rovini yuborish
     const l = await getLocation(); if (!l) return toast("Joylashuvni aniqlab bo'lmadi");
     m.me(l.lat, l.lng); m.go(l.lat, l.lng, 15);
   };
