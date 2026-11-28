@@ -15,7 +15,9 @@ services:
         sync: false
       - key: ADMIN_IDS
         sync: false
-      # Ixtiyoriy: Google Maps (bo'sh bo'lsa OpenStreetMap xaritasi ishlaydi)
+      # Ixtiyoriy: xarita. Yandex Maps (birinchi) yoki Google Maps; ikkalasi bo'sh bo'lsa OpenStreetMap
+      - key: YANDEX_MAPS_API_KEY
+        sync: false
       - key: GOOGLE_MAPS_API_KEY
         sync: false
       # Neon (`neon deploy` yozgan .env dan nusxalanadi)

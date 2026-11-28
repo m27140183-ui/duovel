@@ -125,26 +125,36 @@ const Maps = { provider: null, ready: null };
 const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
 const loadCss = (href) => { if (!document.querySelector(`link[href="${href}"]`)) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l); } };
 
+const fail = (name) => { state[name] = true; Maps.ready = null; Maps.provider = null; };
 function mapsReady() {
   if (Maps.ready) return Maps.ready;
   const g = state.features.maps;
-  if (g?.google_key && !state.googleFailed) {
+  if (g?.yandex_key && !state.yandexFailed) {
+    Maps.provider = 'yandex';
+    Maps.ready = loadScript(`https://api-maps.yandex.ru/2.1/?apikey=${encodeURIComponent(g.yandex_key)}&lang=ru_RU`)
+      .then(() => new Promise((res, rej) => { ymaps.ready(res, rej); setTimeout(() => rej(new Error('timeout')), 12000); }))
+      .catch(() => { fail('yandexFailed'); return mapsReady(); });
+  } else if (g?.google_key && !state.googleFailed) {
     Maps.provider = 'google';
     Maps.ready = new Promise((res, rej) => {
       window.__gmReady = res;
-      window.gm_authFailure = () => {
-        state.googleFailed = true; Maps.ready = null;
-        toast("Google xarita kaliti ishlamadi — OpenStreetMap ko'rsatilmoqda"); route();
-      };
+      window.gm_authFailure = () => { fail('googleFailed'); toast("Google xarita kaliti ishlamadi — OpenStreetMap ko'rsatilmoqda"); route(); };
       loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(g.google_key)}&v=weekly&libraries=marker&loading=async&callback=__gmReady&language=uz&region=UZ`).catch(rej);
       setTimeout(() => rej(new Error('timeout')), 12000);
-    }).catch(() => { state.googleFailed = true; Maps.ready = null; return mapsReady(); });
+    }).catch(() => { fail('googleFailed'); return mapsReady(); });
   } else {
     Maps.provider = 'leaflet';
     loadCss('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css');
     Maps.ready = window.L ? Promise.resolve() : loadScript('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js');
   }
   return Maps.ready;
+}
+const providerName = () => ({ yandex: 'Yandex Maps', google: 'Google Maps' }[Maps.provider] || 'OpenStreetMap');
+
+/** Manzil qidiruvi (OpenStreetMap Nominatim) — xarita kalitida geokoder yoqilmagan bo'lsa ham ishlaydi */
+async function nominatim(q) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=uz&accept-language=uz&q=${encodeURIComponent(q)}`).then((x) => x.json()).catch(() => []);
+  return r[0] ? { lat: Number(r[0].lat), lng: Number(r[0].lon), name: r[0].display_name } : null;
 }
 
 function pinEl(category, sel = false) {
@@ -159,7 +169,8 @@ function meEl() { const d = document.createElement('div'); d.className = 'me-dot
 async function createMap(el, o = {}) {
   await mapsReady();
   const center = o.center || DEFAULT_CENTER, zoom = o.zoom ?? 13, interactive = o.interactive !== false;
-  return Maps.provider === 'google' ? googleMap(el, center, zoom, interactive, o) : leafletMap(el, center, zoom, interactive, o);
+  const make = { yandex: yandexMap, google: googleMap }[Maps.provider] || leafletMap;
+  return make(el, center, zoom, interactive, o);
 }
 
 function googleMap(el, [lat, lng], zoom, interactive, o) {
@@ -195,6 +206,48 @@ function googleMap(el, [lat, lng], zoom, interactive, o) {
   };
 }
 
+function yandexMap(el, [lat, lng], zoom, interactive, o) {
+  const map = new ymaps.Map(el, { center: [lat, lng], zoom, controls: [] }, { suppressMapOpenBlock: true, yandexMapDisablePoiInteractivity: true });
+  if (!interactive) map.behaviors.disable(['drag', 'scrollZoom', 'dblClickZoom', 'multiTouch', 'rightMouseButtonMagnifier']);
+  // Markerlar — o'zimizning HTML pin (nuqta pinning uchida)
+  const PinLayout = ymaps.templateLayoutFactory.createClass('<div style="position:absolute;left:-20px;top:-48px">{{ properties.html|raw }}</div>');
+  const MeLayout = ymaps.templateLayoutFactory.createClass('<div style="position:absolute;left:-9px;top:-9px"><div class="me-dot"></div></div>');
+  const pinOpts = { iconLayout: PinLayout, iconShape: { type: 'Rectangle', coordinates: [[-20, -48], [20, 0]] } };
+  const coll = new ymaps.GeoObjectCollection();
+  map.geoObjects.add(coll);
+  let marks = [], me = null, pick = null;
+  if (o.onClick) map.events.add('click', (e) => { const c = e.get('coords'); o.onClick(c[0], c[1]); });
+  return {
+    setPlaces(list, onSelect) {
+      coll.removeAll();
+      marks = list.filter((p) => p.lat != null).map((p) => {
+        const pm = new ymaps.Placemark([p.lat, p.lng], { html: pinEl(p.category).outerHTML }, pinOpts);
+        pm.events.add('click', () => onSelect?.(p)); pm.__p = p; coll.add(pm); return pm;
+      });
+    },
+    select(id) { marks.forEach((pm) => { pm.properties.set('html', pinEl(pm.__p.category, pm.__p.id === id).outerHTML); pm.options.set('zIndex', pm.__p.id === id ? 1000 : 0); }); },
+    fit(list) {
+      const pts = list.filter((p) => p.lat != null); if (!pts.length) return;
+      if (pts.length === 1) { map.setCenter([pts[0].lat, pts[0].lng], 15); return; }
+      const la = pts.map((p) => p.lat), ln = pts.map((p) => p.lng);
+      map.setBounds([[Math.min(...la), Math.min(...ln)], [Math.max(...la), Math.max(...ln)]], { checkZoomRange: true, zoomMargin: 60 });
+    },
+    go(la, ln, z = 16) { map.setCenter([la, ln], z, { duration: 250 }); },
+    me(la, ln) { if (me) map.geoObjects.remove(me); me = new ymaps.Placemark([la, ln], {}, { iconLayout: MeLayout }); map.geoObjects.add(me); },
+    pin(la, ln, cat) {
+      if (pick) map.geoObjects.remove(pick);
+      pick = new ymaps.Placemark([la, ln], { html: pinEl(cat || 'restaurant').outerHTML }, pinOpts); map.geoObjects.add(pick);
+    },
+    async geocode(q) {
+      try {
+        const r = await ymaps.geocode(q, { results: 1 }); const g = r.geoObjects.get(0);
+        if (g) { const [a, b] = g.geometry.getCoordinates(); return { lat: a, lng: b, name: g.getAddressLine() }; }
+      } catch {}
+      return nominatim(q);
+    },
+  };
+}
+
 function leafletMap(el, [lat, lng], zoom, interactive, o) {
   const map = L.map(el, { zoomControl: false, dragging: interactive, scrollWheelZoom: interactive, touchZoom: interactive, doubleClickZoom: interactive, boxZoom: false, keyboard: false })
     .setView([lat, lng], zoom);
@@ -217,10 +270,7 @@ function leafletMap(el, [lat, lng], zoom, interactive, o) {
     go(la, ln, z = 16) { map.setView([la, ln], z); },
     me(la, ln) { me?.remove(); me = L.marker([la, ln], { icon: L.divIcon({ html: meEl(), className: '', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map); },
     pin(la, ln, cat) { pick?.remove(); pick = L.marker([la, ln], { icon: pinIcon(cat || 'restaurant') }).addTo(map); },
-    async geocode(q) {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=uz&accept-language=uz&q=${encodeURIComponent(q)}`).then((x) => x.json()).catch(() => []);
-      return r[0] ? { lat: Number(r[0].lat), lng: Number(r[0].lon), name: r[0].display_name } : null;
-    },
+    geocode: nominatim,
   };
 }
 
@@ -370,7 +420,7 @@ async function screenMap(params) {
       .map((p) => ({ p, km: placeKm(p) })).sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9)).slice(0, 8);
     $res.innerHTML = hits.map(({ p, km }) => `<button data-id="${p.id}"><span class="ic" style="${catStyle(p.category)};background:var(--c-soft)">${catOf(p.category).icon}</span>
         <span class="tx"><b>${esc(p.name)}</b><span class="meta">${esc(catOf(p.category).name)}${p.address ? ' · ' + esc(p.address) : ''}</span></span>${km != null ? `<span class="meta">${fmtKm(km)}</span>` : ''}</button>`).join('')
-      + (q.length >= 3 ? `<button data-geo="1"><span class="ic">🔎</span><span class="tx"><b>«${esc($q.value.trim())}» manzilini topish</b><span class="meta">${Maps.provider === 'google' ? 'Google Maps' : 'OpenStreetMap'} orqali</span></span></button>` : '')
+      + (q.length >= 3 ? `<button data-geo="1"><span class="ic">🔎</span><span class="tx"><b>«${esc($q.value.trim())}» manzilini topish</b><span class="meta">${providerName()} orqali</span></span></button>` : '')
       || '<div class="note">Hech narsa topilmadi</div>';
     $res.classList.remove('hidden');
     $res.querySelectorAll('[data-id]').forEach((b) => { b.onclick = () => { const p = all.find((x) => x.id === Number(b.dataset.id)); $res.classList.add('hidden'); $q.blur();

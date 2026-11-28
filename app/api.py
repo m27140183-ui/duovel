@@ -14,7 +14,7 @@ from .admins import admin_ids, find_user, is_admin_id, is_admin_user, is_super, 
 from .ai import AiError, ai_enabled, describe_place
 from .auth import current_user, forget_user
 from .broadcast import announce_place
-from .config import GOOGLE_MAP_ID, GOOGLE_MAPS_API_KEY
+from .config import GOOGLE_MAP_ID, GOOGLE_MAPS_API_KEY, YANDEX_MAPS_API_KEY
 from .shared import CAT_IDS, CATEGORIES, cat_of, distance_km, esc, is_open, utc_now_str
 from .stats import get_stats, recent_users
 from .storage import put_object, storage_enabled
@@ -94,7 +94,8 @@ async def me(u: dict = Depends(current_user)):
         "bot_username": tg.bot_username,
         "categories": CATEGORIES,
         "features": {"storage": storage_enabled, "ai": ai_enabled,
-                     "maps": {"google_key": GOOGLE_MAPS_API_KEY, "map_id": GOOGLE_MAP_ID} if GOOGLE_MAPS_API_KEY else None},
+                     "maps": ({"yandex_key": YANDEX_MAPS_API_KEY} if YANDEX_MAPS_API_KEY else
+                              {"google_key": GOOGLE_MAPS_API_KEY, "map_id": GOOGLE_MAP_ID} if GOOGLE_MAPS_API_KEY else None)},
     }
 
 

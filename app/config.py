@@ -29,7 +29,9 @@ ADMIN_IDS = [int(x) for x in env("ADMIN_IDS").replace(" ", "").split(",") if x.i
 DATABASE_URL = env("DATABASE_URL")
 DATABASE_URL_UNPOOLED = env("DATABASE_URL_UNPOOLED") or DATABASE_URL
 
-# Google Maps (brauzer kaliti; HTTP referrer bilan cheklang). Bo'sh bo'lsa — OpenStreetMap xaritasi.
+# Xarita: Yandex Maps (YANDEX_MAPS_API_KEY) > Google Maps (GOOGLE_MAPS_API_KEY) > OpenStreetMap (kalitsiz).
+# Ikkalasi ham brauzer kaliti — saytingiz manzili bilan cheklang.
+YANDEX_MAPS_API_KEY = env("YANDEX_MAPS_API_KEY")
 GOOGLE_MAPS_API_KEY = env("GOOGLE_MAPS_API_KEY")
 GOOGLE_MAP_ID = env("GOOGLE_MAP_ID") or "DEMO_MAP_ID"
 

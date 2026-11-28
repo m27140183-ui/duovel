@@ -10,7 +10,7 @@ bron qilish, admin panel va statistika.
 |---|---|
 | **Kirish** | Ro'yxatdan o'tish yo'q — foydalanuvchi Telegram imzosi (initData) orqali avtomatik taniladi |
 | **Asosiy** | Qidiruv, 8 ta toifa, "Sizga yaqin" (joylashuv bo'yicha), mashhur joylar, tavsiyalar |
-| **Xarita** | Barcha joylar markerlar bilan, qidiruv (joy nomi / toifa / manzil), toifa filtrlari, "mening joylashuvim", ro'yxat ko'rinishi. Google Maps (kalit berilsa) yoki OpenStreetMap |
+| **Xarita** | Barcha joylar markerlar bilan, qidiruv (joy nomi / toifa / manzil), toifa filtrlari, "mening joylashuvim", ro'yxat ko'rinishi. Yandex Maps yoki Google Maps (kalit berilsa), aks holda OpenStreetMap |
 | **Joy sahifasi** | Rasmlar, ish vaqti (ochiq/yopiq), manzil, narx, parkovka, bo'sh joylar, mini-xarita, izohlar, qo'ng'iroq, yo'nalish, ulashish, bron |
 | **Bronlar** | Mijoz bronlari (har 10 soniyada avtomatik yangilanadi), bekor qilish |
 | **Admin panel** (Mini App) | Kunlik/oylik statistika va grafiklar, joy qo'shish/tahrirlash, kelgan bronlar, foydalanuvchilar, adminlar |
@@ -60,8 +60,14 @@ Lokal sinov uchun Neon'da alohida branch oching (`npx neon@latest branches creat
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Neon Postgres (pooled / to'g'ridan-to'g'ri) |
 | `AWS_*` | Neon Object Storage (rasmlar) |
 | `NEON_AI_GATEWAY_BASE_URL`, `NEON_AI_GATEWAY_TOKEN` | AI tavsif (ixtiyoriy, Neon AI kreditlari kerak) |
-| `GOOGLE_MAPS_API_KEY` | Ixtiyoriy. Berilsa xarita Google Maps bo'ladi, aks holda OpenStreetMap |
+| `YANDEX_MAPS_API_KEY` | Ixtiyoriy. Berilsa xarita Yandex Maps bo'ladi (birinchi o'rinda) |
+| `GOOGLE_MAPS_API_KEY` | Ixtiyoriy. Yandex kaliti bo'lmasa Google Maps; ikkalasi ham bo'lmasa OpenStreetMap |
 | `GOOGLE_MAP_ID` | Ixtiyoriy (Google Cloud → Map Management). Bo'sh bo'lsa `DEMO_MAP_ID` |
+
+### Yandex Maps kaliti
+
+https://developer.tech.yandex.ru → **JavaScript API va HTTP Geokoder** kaliti. Render → **Environment** → `YANDEX_MAPS_API_KEY`.
+Kalitda geokoder yoqilmagan bo'lsa, manzil qidiruvi avtomatik OpenStreetMap orqali ishlaydi.
 
 ### Google Maps kaliti
 
